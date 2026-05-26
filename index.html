@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>おみくじ神社</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { font-family: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Hiragino Sans", "Noto Sans JP", sans-serif; }
+  .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+  .grad { background: linear-gradient(180deg, #7f1d1d 0%, #991b1b 30%, #ca8a04 100%); min-height: 100vh; }
+  .torii {
+    color: #1c1917;
+    text-shadow: 4px 4px 0 #fde68a;
+  }
+  .shake {
+    cursor: pointer;
+    transition: transform 0.1s;
+    user-select: none;
+  }
+  .shake:hover { transform: rotate(-3deg) scale(1.05); }
+  .shake.shaking { animation: shake 1.2s ease-out; }
+  @keyframes shake {
+    0%, 100% { transform: translateX(0) rotate(0); }
+    10% { transform: translateX(-6px) rotate(-8deg); }
+    20% { transform: translateX(6px) rotate(8deg); }
+    30% { transform: translateX(-8px) rotate(-10deg); }
+    40% { transform: translateX(8px) rotate(10deg); }
+    50% { transform: translateX(-6px) rotate(-8deg); }
+    60% { transform: translateX(6px) rotate(8deg); }
+    70% { transform: translateX(-4px) rotate(-5deg); }
+    80% { transform: translateX(4px) rotate(5deg); }
+    90% { transform: translateX(-2px) rotate(-2deg); }
+  }
+  .fortune-paper {
+    background: linear-gradient(180deg, #fef3c7 0%, #fde68a 100%);
+    color: #7f1d1d;
+    border: 4px double #b45309;
+    box-shadow: 0 16px 40px rgba(0,0,0,0.5);
+    font-family: "Yu Mincho", "YuMincho", serif;
+  }
+  .fortune-paper.reveal { animation: unroll 0.8s ease-out; }
+  @keyframes unroll {
+    0% { transform: scaleY(0); opacity: 0; }
+    100% { transform: scaleY(1); opacity: 1; }
+  }
+  .level-glow { text-shadow: 0 0 14px currentColor; }
+  .sakura {
+    position: fixed; pointer-events: none;
+    animation: fall linear infinite;
+  }
+  @keyframes fall {
+    0% { transform: translateY(-50px) rotate(0deg); opacity: 0.9; }
+    100% { transform: translateY(110vh) rotate(720deg); opacity: 0.4; }
+  }
+</style>
+</head>
+<body class="grad text-white py-6 px-4">
+<div id="sakura-layer" aria-hidden="true"></div>
+<main class="max-w-2xl mx-auto">
+  <header class="mb-6 text-center">
+    <div class="torii text-6xl mb-2 font-bold">⛩</div>
+    <h1 class="text-3xl font-bold text-amber-200">おみくじ神社</h1>
+    <p class="text-sm text-amber-100 mt-1">筒を振って運勢を引く</p>
+  </header>
+
+  <section class="text-center mb-6">
+    <div id="shake" class="shake inline-block text-9xl select-none" role="button" tabindex="0" aria-label="筒を振る">🎋</div>
+    <p class="text-amber-200 mt-2 text-sm">筒をタップ・Space でも</p>
+  </section>
+
+  <section id="fortune" class="fortune-paper rounded-lg p-6 mb-4 hidden" aria-live="polite" aria-label="おみくじ結果">
+    <div class="text-center mb-4">
+      <div class="text-xs text-amber-700">大当たり</div>
+      <div id="level" class="text-6xl font-bold level-glow mt-1">大吉</div>
+    </div>
+    <div id="messages" class="space-y-3 text-sm"></div>
+  </section>
+
+  <section class="bg-red-950/40 rounded-2xl p-4 mb-4 text-amber-100">
+    <div class="flex justify-between items-center mb-2">
+      <h2 class="text-amber-200 text-sm font-bold">今月の運勢統計</h2>
+      <button id="clear" class="text-xs text-rose-300 hover:text-rose-200" aria-label="統計クリア">クリア</button>
+    </div>
+    <div id="stats" class="grid grid-cols-7 gap-1 text-center text-xs" aria-label="今月の運勢分布"></div>
+  </section>
+
+  <section class="bg-red-950/40 rounded-2xl p-4">
+    <h2 class="text-amber-200 text-sm font-bold mb-2">最近のおみくじ（直近20件）</h2>
+    <ul id="history" class="text-xs space-y-1" aria-label="おみくじ履歴一覧"></ul>
+    <p id="empty" class="text-xs text-amber-300/60 italic">まだ引いていません</p>
+  </section>
+
+  <p class="text-xs text-amber-200/60 text-center mt-4 italic">⛩ あくまでエンターテインメント。運勢は娯楽として参考に。</p>
+</main>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const KEY = 'omikuji-shrine:history';
+
+const LEVELS = [
+  { n: '大吉', w: 8,  c: '#dc2626', col: 'text-red-700' },
+  { n: '中吉', w: 12, c: '#ea580c', col: 'text-orange-700' },
+  { n: '小吉', w: 18, c: '#d97706', col: 'text-amber-700' },
+  { n: '吉',   w: 25, c: '#65a30d', col: 'text-lime-700' },
+  { n: '末吉', w: 20, c: '#0891b2', col: 'text-cyan-700' },
+  { n: '凶',   w: 12, c: '#7c3aed', col: 'text-violet-700' },
+  { n: '大凶', w: 5,  c: '#1f2937', col: 'text-slate-800' },
+];
+
+const TOPICS = ['仕事運', '恋愛運', '金運', '健康運', '学業運', '旅行運'];
+const ADVICES = {
+  '大吉': ['全てが追い風。種をまけば必ず芽が出る。', '迷ったら前へ。背中を押してくれる人が現れる。', '感謝の心が幸運を呼ぶ。', '思いがけない出会いが転機になる。'],
+  '中吉': ['焦らず一歩ずつ進めば道は開ける。', '人の助けを素直に受け取ろう。', '小さな成功を積み重ねる時。', '直感を信じてOK。'],
+  '小吉': ['控えめが吉。派手なことは避けて地道に。', '基礎を固める時期。種まきを大切に。', '優しさが返ってくる。', '小さな喜びを見逃さないで。'],
+  '吉':   ['平穏無事。それこそが幸せ。', '日々の習慣が運命を作る。', '思いやりが運をひらく。', '一歩進んで、二歩戻ることもある。それでOK。'],
+  '末吉': ['今は雌伏の時。準備を怠らず。', '焦りは禁物。流れに任せる勇気を。', '小さな種をまく時期。実りは先。', '人の意見をよく聞こう。'],
+  '凶':   ['立ち止まって振り返る時。慌てない。', '無理は禁物。休息も仕事のうち。', '小さな悪を払えば大きな善が来る。', '友人の支えを大切に。'],
+  '大凶': ['今は耐える時。だが必ず夜は明ける。', '謙虚さがあなたを救う。', '大きな決断は先送りに。', '一番低い谷の後には必ず登り坂がある。'],
+};
+const TOPIC_HINTS = {
+  '仕事運':  ['上司との関係', '新しいプロジェクト', 'スキルアップ', '転職の好機', '同僚との連携'],
+  '恋愛運':  ['出会い', '告白の時期', 'パートナーとの会話', '新しい趣味', '自分磨き'],
+  '金運':    ['節約の見直し', '投資の好機', '副業のヒント', '無駄遣いに注意', '思わぬ収入'],
+  '健康運':  ['睡眠時間', '食事のバランス', '運動の習慣', '心の余裕', '健康診断'],
+  '学業運':  ['集中力', '基礎の復習', '友人との学び合い', '休憩の取り方', '計画的に'],
+  '旅行運':  ['近場の散策', '思い切った遠出', '計画の準備', '同行者選び', 'ハプニング楽しんで'],
+};
+
+function escapeHtml(s) { return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
+
+function pickWeighted(arr, key='w') {
+  const total = arr.reduce((s, x) => s + x[key], 0);
+  let r = Math.random() * total;
+  for (const x of arr) { r -= x[key]; if (r <= 0) return x; }
+  return arr[arr.length-1];
+}
+
+function pickN(arr, n) {
+  const c = [...arr];
+  const out = [];
+  while (out.length < n && c.length) out.push(c.splice(Math.floor(Math.random()*c.length), 1)[0]);
+  return out;
+}
+
+function draw() {
+  const level = pickWeighted(LEVELS);
+  const advice = pickN(ADVICES[level.n], 1)[0];
+  const topics = pickN(TOPICS, 3).map(t => ({ topic: t, hint: pickN(TOPIC_HINTS[t], 1)[0] }));
+  return { level, advice, topics, at: Date.now() };
+}
+
+function reveal(r) {
+  $('#level').textContent = r.level.n;
+  $('#level').style.color = r.level.c;
+  $('#messages').innerHTML = [
+    `<div class="text-base font-bold text-center border-b border-amber-700/40 pb-2">${escapeHtml(r.advice)}</div>`,
+    ...r.topics.map(t => `<div class="flex justify-between"><span class="text-amber-800">${escapeHtml(t.topic)}</span><span class="font-bold">${escapeHtml(t.hint)}</span></div>`)
+  ].join('');
+  const f = $('#fortune');
+  f.classList.remove('hidden', 'reveal');
+  void f.offsetWidth;
+  f.classList.add('reveal');
+}
+
+function save(r) {
+  const h = JSON.parse(localStorage.getItem(KEY) || '[]');
+  h.unshift({ level: r.level.n, advice: r.advice, at: r.at });
+  while (h.length > 50) h.pop();
+  localStorage.setItem(KEY, JSON.stringify(h));
+  renderHistory();
+  renderStats();
+}
+
+function renderHistory() {
+  const h = JSON.parse(localStorage.getItem(KEY) || '[]').slice(0, 20);
+  if (h.length === 0) {
+    $('#empty').classList.remove('hidden');
+    $('#history').innerHTML = '';
+    return;
+  }
+  $('#empty').classList.add('hidden');
+  $('#history').innerHTML = h.map(r => {
+    const d = new Date(r.at);
+    const ts = `${d.getMonth()+1}/${d.getDate()} ${String(d.getHours()).padStart(2,'0')}:${String(d.getMinutes()).padStart(2,'0')}`;
+    return `<li class="flex justify-between gap-2"><span class="text-amber-200/80">${escapeHtml(ts)}</span><span class="text-amber-100">${escapeHtml(r.level)}</span></li>`;
+  }).join('');
+}
+
+function renderStats() {
+  const now = new Date();
+  const thisMonth = `${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}`;
+  const h = JSON.parse(localStorage.getItem(KEY) || '[]').filter(r => {
+    const d = new Date(r.at);
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}` === thisMonth;
+  });
+  const counts = {};
+  LEVELS.forEach(l => counts[l.n] = 0);
+  h.forEach(r => counts[r.level]++);
+  $('#stats').innerHTML = LEVELS.map(l => `
+    <div class="px-1 py-2 rounded" style="background: ${l.c}30;">
+      <div class="text-xs">${escapeHtml(l.n)}</div>
+      <div class="text-lg font-bold">${counts[l.n]}</div>
+    </div>
+  `).join('');
+}
+
+function shake() {
+  const el = $('#shake');
+  if (el.classList.contains('shaking')) return;
+  el.classList.add('shaking');
+  const r = draw();
+  setTimeout(() => {
+    el.classList.remove('shaking');
+    reveal(r);
+    save(r);
+  }, 1200);
+}
+
+$('#shake').addEventListener('click', shake);
+$('#shake').addEventListener('keydown', e => { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); shake(); }});
+$('#clear').addEventListener('click', () => {
+  if (!confirm('履歴と統計を消去しますか？')) return;
+  localStorage.removeItem(KEY);
+  renderHistory();
+  renderStats();
+});
+
+function sakuraLayer() {
+  const layer = $('#sakura-layer');
+  for (let i = 0; i < 14; i++) {
+    const el = document.createElement('div');
+    el.className = 'sakura';
+    el.textContent = '🌸';
+    el.style.left = Math.random() * 100 + '%';
+    el.style.fontSize = (Math.random() * 16 + 10) + 'px';
+    el.style.animationDuration = (Math.random() * 8 + 8) + 's';
+    el.style.animationDelay = (Math.random() * 10) + 's';
+    layer.appendChild(el);
+  }
+}
+sakuraLayer();
+renderHistory();
+renderStats();
+</script>
+</body>
+</html>
